@@ -1,0 +1,77 @@
+try {
+    # 1. Map Ninja Parameters
+    $TID = $env:TenantID
+    $CID = $env:app
+    $SEC = $env:secret
+    
+    $S   = $env:SecurityGroupID
+    $D   = $env:DistroID
+    $F   = $env:FirstName
+    $La  = $env:LastName
+    $U   = $env:UserEmail
+    $P   = $env:UserPassword
+    $DropdownValue = $env:LicenseSkuId 
+    $Loc = "GB"                        
+
+    # 2. License Mapping
+    $SkuId = switch ($DropdownValue) {
+        "Business Premium"  { "cbdc1440-28be-4074-9562-ef9d0a6a02ca" }
+        "Business Standard" { "f245ecc8-75af-4f8e-b61f-27d8114de5f3" }
+        "Business Basic"    { "3b0ef606-1b4e-4364-8848-18e00186db30" }
+        "Microsoft 365 E3"  { "05d1911c-d790-449e-8742-126868668d24" }
+        "Microsoft 365 E5"  { "06c5854d-aa0d-4581-9f9f-07977a45e317" }
+        "Office 365 E3"     { "6fd2c87f-b29e-4c45-b132-3910ca23300d" }
+        "No Licence"        { $null }
+        Default             { $null }
+    }
+
+    # 3. Authentication
+    $SecPassword = ConvertTo-SecureString $SEC -AsPlainText -Force
+    $Creds = New-Object System.Management.Automation.PSCredential($CID, $SecPassword)
+    Connect-MgGraph -TenantId $TID -Credential $Creds -ErrorAction Stop
+
+    # 4. Check/Create User
+    $TargetUser = Get-MgUser -Filter "userPrincipalName eq '$U'" -ErrorAction SilentlyContinue
+    if (-not $TargetUser) {
+        Write-Host "Creating user: $U" -ForegroundColor Cyan
+        $userParams = @{
+            DisplayName       = "$F $La"
+            GivenName         = $F
+            Surname           = $La
+            UserPrincipalName = $U
+            MailNickname      = ($U.Split('@')[0])
+            AccountEnabled    = $true
+            UsageLocation     = $Loc
+            PasswordProfile   = @{ Password = $P; ForceChangePasswordNextSignIn = $false }
+        }
+        $TargetUser = New-MgUser @userParams -ErrorAction Stop
+        Write-Host " User created successfully." -ForegroundColor Green
+    }
+
+    # 5. Assign Selected License
+    if ($null -ne $SkuId) {
+        Write-Host "Assigning License: $DropdownValue..." -ForegroundColor Cyan
+        # UsageLocation must be set for licensing to work
+        Update-MgUser -UserId $TargetUser.Id -UsageLocation $Loc
+        
+        Set-MgUserLicense -UserId $TargetUser.Id -AddLicenses @{SkuId = $SkuId} -RemoveLicenses @() -ErrorAction Stop
+        Write-Host " License ($DropdownValue) assigned." -ForegroundColor Green
+    } else {
+        Write-Host " No license assigned (Option selected: $DropdownValue)." -ForegroundColor Gray
+    }
+
+    # 6. Group Assignments
+    $Groups = @($S, $D)
+    foreach ($GroupId in $Groups) {
+        if (-not [string]::IsNullOrWhiteSpace($GroupId)) {
+            New-MgGroupMember -GroupId $GroupId -DirectoryObjectId $TargetUser.Id -ErrorAction SilentlyContinue
+            Write-Host " Added to group: $GroupId"
+        }
+    }
+
+} catch {
+    Write-Error "❌ Failure: $($_.Exception.Message)"
+    exit 1
+} finally {
+    if (Get-MgContext) { Disconnect-MgGraph }
+}
