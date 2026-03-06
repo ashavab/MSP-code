@@ -1,0 +1,138 @@
+# ==============================
+# AABAN AD USER CREATION SCRIPT
+# ==============================
+
+# Pull NinjaOne Script Variables
+$firstname  = $env:FirstName
+$lastname   = $env:LastName
+$adusername = $env:ADUsername
+$password   = $env:Password
+$live       = $env:live
+
+# Domain Configuration
+$upnDomain   = "aaban.co.uk"
+$emailDomain = "aaban.co.uk"
+$ouPath      = "OU=AabanUsers,DC=aaban,DC=local"
+
+function log {
+    param([string]$message)
+    $time = Get-Date -Format "HH:mm:ss"
+    Write-Output "[$time] $message"
+}
+
+log "======== AD USER CREATION SCRIPT ========"
+
+# Validate required input
+if ([string]::IsNullOrWhiteSpace($firstname) -or
+    [string]::IsNullOrWhiteSpace($lastname) -or
+    [string]::IsNullOrWhiteSpace($password)) {
+
+    log "ERROR: FirstName, LastName and Password are required."
+    exit 1
+}
+
+# Clean name values
+$cleanfirst = ($firstname -replace '[^a-zA-Z]', '').Trim()
+$cleanlast  = ($lastname -replace '[^a-zA-Z]', '').Trim()
+
+if ([string]::IsNullOrWhiteSpace($cleanfirst) -or
+    [string]::IsNullOrWhiteSpace($cleanlast)) {
+    log "ERROR: Invalid characters in name."
+    exit 1
+}
+
+# Generate username
+if ([string]::IsNullOrWhiteSpace($adusername)) {
+    $baseusername = ($cleanfirst.Substring(0,1) + "." + $cleanlast).ToLower()
+} else {
+    $baseusername = ($adusername -replace '[^a-zA-Z0-9\.]', '').ToLower()
+}
+
+# Enforce 20 character SAM limit
+if ($baseusername.Length -gt 20) {
+    $baseusername = $baseusername.Substring(0,20)
+}
+
+Import-Module ActiveDirectory -ErrorAction Stop
+
+# Ensure unique username
+$finalusername = $baseusername
+$counter = 1
+
+while (Get-ADUser -Filter "SamAccountName -eq '$finalusername'" -ErrorAction SilentlyContinue) {
+
+    $suffix = $counter.ToString()
+    $trimlength = 20 - $suffix.Length
+
+    if ($baseusername.Length -gt $trimlength) {
+        $tempbase = $baseusername.Substring(0,$trimlength)
+    } else {
+        $tempbase = $baseusername
+    }
+
+    $finalusername = "$tempbase$suffix"
+    $counter++
+
+    if ($counter -gt 999) {
+        log "ERROR: Could not generate unique username."
+        exit 1
+    }
+}
+
+# Build user details
+$fullname     = "$cleanfirst $cleanlast"
+$primaryemail = "$finalusername@$emailDomain"
+
+Write-Output ""
+Write-Output "============= USER DETAILS ============="
+Write-Output "Full Name:           $fullname"
+Write-Output "SAM Account Name:    $finalusername"
+Write-Output "UPN:                 $finalusername@$upnDomain"
+Write-Output "Primary Email:       $primaryemail"
+Write-Output "OU:                  $ouPath"
+Write-Output "========================================"
+Write-Output ""
+
+# Convert checkbox to boolean
+$shouldCreate = $false
+if ($live -eq "true" -or $live -eq "1") {
+    $shouldCreate = $true
+}
+
+if (-not $shouldCreate) {
+    log "DRY RUN MODE — live checkbox not selected. User NOT created."
+    exit 0
+}
+
+log "LIVE MODE ENABLED — Creating user..."
+
+$securePassword = ConvertTo-SecureString $password -AsPlainText -Force
+
+# Create AD user (equivalent to GUI wizard)
+New-ADUser `
+    -Name $fullname `
+    -GivenName $cleanfirst `
+    -Surname $cleanlast `
+    -SamAccountName $finalusername `
+    -UserPrincipalName "$finalusername@$upnDomain" `
+    -EmailAddress $primaryemail `
+    -Path $ouPath `
+    -AccountPassword $securePassword `
+    -Enabled $true `
+    -PasswordNeverExpires $true `
+    -CannotChangePassword $true `
+    -ChangePasswordAtLogon $false
+
+# Add Exchange primary SMTP proxy address
+Set-ADUser $finalusername -Add @{
+    proxyAddresses = "SMTP:$primaryemail"
+}
+
+log "SUCCESS: User $finalusername created successfully."
+exit 0
+
+Restart-Service -Name ADSync -PassThru
+
+Import-Module ADSync
+Get-ADSyncScheduler
+Start-ADSyncSyncCycle -PolicyType Delta
