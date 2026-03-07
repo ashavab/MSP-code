@@ -1,0 +1,9 @@
+#!/bin/bash
+for i in {1..100}; do
+  RES=$(curl -s -X 'GET' "https://portal.j700group.co.uk/api/v1/asset_passwords/$i" -H 'accept: application/json' -H 'x-api-key: pPFENvuSHjBoZXmGhoHKDVD4')
+  NAME=$(echo "$RES" | grep -o '"name":"[^"]*"' | head -1 | cut -d'"' -f4)
+  USER=$(echo "$RES" | grep -o '"username":"[^"]*"' | head -1 | cut -d'"' -f4)
+  if [ ! -z "$NAME" ]; then
+    echo "Password ID: $i | Account: $NAME | Username: ${USER:-N/A}"
+  fi
+done
