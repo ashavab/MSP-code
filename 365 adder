@@ -1,0 +1,47 @@
+#!/bin/bash
+apikey=$(echo "${apikey}" | xargs)
+companyid=$(echo "${companyid}" | sed 's/[^0-9]*//g' | xargs)
+baseurl="https://portal.j700group.co.uk/api/v1"
+
+fullname="${firstname} ${lastname}"
+user_clean=$(echo "${firstname:0:1}${lastname}" | tr '[:upper:]' '[:lower:]' | tr -d ' ')
+username="${user_clean}@aaban.co.uk"
+password="AabMail$(tr -dc 0-9 </dev/urandom | head -c 5)!"
+
+echo "🔍 Scanning Asset Folders (Excluding Admin)..."
+all_folders=$(curl -s -H "x-api-key: $apikey" "$baseurl/asset_folders?company_id=$companyid")
+
+# Filter: Must contain '365' but NOT 'Admin'
+folder_id=$(echo "$all_folders" | grep -ioP '{"id":\K[0-9]+(?=,"name":"[^"]*365(?!.*Admin)[^"]*")' | head -n 1)
+
+#!/bin/bash
+apikey=$(echo "${apikey}" | xargs)
+companyid=$(echo "${companyid}" | sed 's/[^0-9]*//g' | xargs)
+baseurl="https://portal.j700group.co.uk/api/v1"
+fullname="${firstname} ${lastname}"
+username="${firstname:0:1}${lastname}@aaban.co.uk"
+password="AabMail$(tr -dc 0-9 </dev/urandom | head -c 5)!"
+
+# 1. HARDCODED FOLDER ID MAP
+declare -A folder_map
+folder_map["31"]=11 folder_map["13"]=13 folder_map["9"]=9 folder_map["3"]=3 
+folder_map["1"]=1 folder_map["8"]=8 folder_map["7"]=7 folder_map["6"]=6 
+folder_map["5"]=5 folder_map["2"]=2 folder_map["24"]=24 folder_map["26"]=26 
+folder_map["30"]=30 folder_map["22"]=22 folder_map["21"]=21 folder_map["17"]=17 
+folder_map["16"]=16 folder_map["14"]=14 folder_map["35"]=35 folder_map["33"]=33
+
+f_id=${folder_map[$companyid]}
+
+# 2. API FALLBACK: Find Folder ID by searching for "365"
+if [ -z "$f_id" ]; then
+    f_id=$(curl -s -H "x-api-key: $apikey" "$baseurl/asset_folders?company_id=$companyid" | grep -ioP '{"id":\K[0-9]+(?=,"name":"(Microsoft )?365(?![^"]*Admin)")' | head -n 1)
+fi
+
+# 3. USE THE ID IN THE POST
+layout=$(curl -s -H "x-api-key: $apikey" "$baseurl/asset_layouts/3.json")
+u_id=$(echo "$layout" | grep -oP '{"id":\K[0-9]+(?=,"label":"Username")')
+p_id=$(echo "$layout" | grep -oP '{"id":\K[0-9]+(?=,"label":"Password")')
+
+json_data="{\"asset\":{\"name\":\"M365 - $fullname\",\"asset_layout_id\":3,\"asset_folder_id\":${f_id:-null},\"fields\":[{\"asset_layout_field_id\":$u_id,\"value\":\"$username\"},{\"asset_layout_field_id\":$p_id,\"value\":\"$password\"}]}}"
+
+curl -s -X POST "$baseurl/companies/$companyid/assets.json" -H "x-api-key: $apikey" -H "Content-Type: application/json" -d "$json_data"
